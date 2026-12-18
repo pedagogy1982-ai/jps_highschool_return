@@ -117,6 +117,20 @@
   .badge.s-귀교 { background: #dcfce7; color: var(--green); }
   .badge.s-지각 { background: #ffedd5; color: var(--orange); }
   .badge.s-미귀교 { background: #f3e8ff; color: var(--purple); }
+  tr.late1 td { background: #fef9c3; }
+  tr.late2 td { background: #fee2e2; }
+  .class-panel { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .class-tile { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; background: #f8fafc; cursor: pointer; font-size: 13px; text-align: center; min-width: 78px; }
+  .class-tile b { display: block; font-size: 16px; }
+  .class-tile.warn { background: #fee2e2; border-color: #fca5a5; }
+  .class-tile.ok { background: #dcfce7; border-color: #86efac; }
+  .class-tile.mine { box-shadow: 0 0 0 2px var(--navy); }
+  .class-tile.active { outline: 3px solid var(--navy); }
+  #doneOverlay { position: fixed; inset: 0; background: rgba(15,23,42,.6); z-index: 9999; display: flex; align-items: center; justify-content: center; padding: 16px; }
+  #doneOverlay .box { background: white; border-radius: 18px; padding: 36px 24px; max-width: 360px; width: 100%; text-align: center; }
+  #doneOverlay .big { font-size: 72px; line-height: 1; }
+  #doneOverlay .t { font-size: 26px; font-weight: 800; margin: 14px 0 6px; }
+  .quick-btn { width: 100%; background: var(--green); padding: 20px; font-size: 20px; border-radius: 12px; margin-bottom: 14px; }
   .badge.s-제외 { background: #e2e8f0; color: var(--muted); }
   .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px,1fr)); gap: 12px; margin-bottom: 18px; }
   .stat { background: #f8fafc; border: 1px solid var(--border); border-radius: 10px; padding: 14px; text-align: center; }
@@ -277,7 +291,8 @@
   <div class="card">
     <div class="hidden" id="statusExemptNotice" style="background:#f8fafc; border:1px dashed var(--border); border-radius:10px; padding:16px; text-align:center;"></div>
     <div id="statusCardBody">
-    <label>📋 오늘 상태를 선택해주세요</label>
+    <button class="quick-btn" onclick="quickReturn()">✅ 귀교했어요 (한 번에 제출)</button>
+    <label>📋 지각·미귀교이거나 내용을 적어야 하면 아래에서 선택하세요</label>
     <div class="status-grid">
       <div class="status-option" id="opt-귀교" onclick="pickStatus('귀교')"><div class="icon">🏫</div><div class="label">귀교</div><div class="sub">학교에 있음</div></div>
       <div class="status-option" id="opt-지각" onclick="pickStatus('지각')"><div class="icon">⏰</div><div class="label">지각</div><div class="sub">늦게 도착</div></div>
@@ -422,7 +437,7 @@
    기기별 localStorage에 그대로 둡니다.)
    ===================================================================== */
 // 앱 버전: 선생님 요청사항 반영 시마다 CHANGELOG.md와 함께 올려주세요.
-const APP_VERSION = 'v1.3.0';
+const APP_VERSION = 'v1.4.0';
 
 const firebaseConfig = {
   apiKey: "AIzaSyCuM7R7IkP-IE7y9t4Nl436rtDsHC9CymE",
@@ -972,7 +987,7 @@ function renderStudentScreen(userId) {
   const student = students.find(s => s.id === userId);
   if (!student) { logout(); return; }
   document.getElementById('studentGreeting').textContent = student.name;
-  document.getElementById('studentClassLabel').textContent = `${student.grade}학년 ${student.ban}반 ${student.number}번`;
+  document.getElementById('studentClassLabel').textContent = `${student.grade}학년 ${student.ban}반 ${student.number}번` + (student.place ? ` · ${student.place}` : '');
   document.getElementById('studentPhone').value = student.phone || '';
   document.getElementById('phoneMsg').textContent = '';
   document.getElementById('studentDateInput').value = studentViewDate;
@@ -1066,6 +1081,23 @@ function submitStudentStatus() {
   };
   setStudentStatus(studentViewDate, session.userId, patch);
   renderStudentScreen(session.userId);
+  showDoneScreen(patch.state, patch.reportedAt);
+}
+function quickReturn() {
+  pickStatus('귀교');
+  document.getElementById('studentReturnItems').value = '';
+  submitStudentStatus();
+}
+function showDoneScreen(state, time) {
+  const old = document.getElementById('doneOverlay'); if (old) old.remove();
+  const icon = state === '귀교' ? '✅' : (state === '지각' ? '⏰' : '📝');
+  const ov = document.createElement('div');
+  ov.id = 'doneOverlay';
+  ov.innerHTML = `<div class="box"><div class="big">${icon}</div><div class="t">제출 완료</div>
+    <div style="font-size:18px;">${escapeHtml(state)} · ${escapeHtml(time)}</div>
+    <button style="width:100%; margin-top:24px; padding:16px; font-size:17px;" onclick="document.getElementById('doneOverlay').remove()">확인</button></div>`;
+  document.body.appendChild(ov);
+  setTimeout(() => { const o = document.getElementById('doneOverlay'); if (o) o.remove(); }, 6000);
 }
 function formatEta(hour, minute) {
   const h = hour.replace(/[^0-9]/g, '');
@@ -1184,16 +1216,20 @@ function dashboardHtml(idPrefix) {
         <button class="secondary small" onclick="exportCsv('${idPrefix}')">⬇ 엑셀(CSV) 내보내기</button>
       </div>
       <div class="stats" id="${idPrefix}Stats"></div>
+      <label>🏫 학급별 미입력 현황 <span class="muted" style="font-weight:400;">(눌러서 해당 반만 보기)</span></label>
+      <div class="class-panel" id="${idPrefix}ClassPanel"></div>
       <div class="search-box-wrap">
         <label>🔍 학생 검색</label>
         <input id="${idPrefix}Search" placeholder="이름·학번·아이디 검색..." oninput="renderDashTable('${idPrefix}')">
       </div>
       <div class="row" style="margin-bottom:10px;" id="${idPrefix}GradeChips"></div>
+      <div class="row" style="margin-bottom:10px;" id="${idPrefix}PlaceChips"></div>
       <div class="row" style="margin-bottom:14px;" id="${idPrefix}StatusChips"></div>
+      <p class="muted" style="margin:0 0 8px;">미도착 표시: <span style="background:#fef9c3;padding:2px 8px;border-radius:6px;">19:00~20:00 노랑</span> <span style="background:#fee2e2;padding:2px 8px;border-radius:6px;">20:00 이후 빨강</span></p>
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>학년</th><th>반</th><th>번호</th><th>이름</th><th>연락처</th><th>상태</th><th>제출시각</th><th>사유/예정시각</th><th>특이사항</th><th>액션</th><th>작성 제외</th></tr>
+            <tr><th>학년</th><th>반</th><th>번호</th><th>이름</th><th>장소</th><th>연락처</th><th>상태</th><th>제출시각</th><th>사유/예정시각</th><th>특이사항</th><th>액션</th><th>작성 제외</th></tr>
           </thead>
           <tbody id="${idPrefix}TableBody"></tbody>
         </table>
@@ -1205,8 +1241,58 @@ function loadDashDate(idPrefix) {
   viewDateKey = document.getElementById(idPrefix + 'DateInput').value || todayKey();
   renderDashAll(idPrefix);
 }
+let dashClassFilter = '전체';
+let dashPlaceFilter = '전체';
+const PLACES = ['벽골제 마을', '교내 기숙사'];
+function myHomeroom() {
+  const session = getSession();
+  if (!session || session.role !== 'teacher') return '';
+  const t = loadJson(LS.teachers, []).find(x => x.id === session.userId);
+  return t && t.homeroom ? String(t.homeroom).trim() : '';
+}
+function classKey(s) { return s.grade + '-' + s.ban; }
+// 0: 해당 없음, 1: 19:00~20:00(노랑), 2: 20:00 이후(빨강)
+function lateLevel(state) {
+  if (state !== '미도착') return 0;
+  const t = todayKey();
+  if (viewDateKey < t) return 2;
+  if (viewDateKey > t) return 0;
+  const h = new Date().getHours();
+  return h >= 20 ? 2 : (h >= 19 ? 1 : 0);
+}
+function renderClassPanel(idPrefix) {
+  const students = loadJson(LS.students, []);
+  const status = loadStatus(viewDateKey);
+  const map = {};
+  students.forEach(s => {
+    const k = classKey(s);
+    const m = map[k] || (map[k] = { grade: s.grade, ban: s.ban, total: 0, miss: 0 });
+    const st = effectiveState(s, status);
+    if (st === '제외') return;
+    m.total++;
+    if (st === '미도착') m.miss++;
+  });
+  const mine = myHomeroom();
+  const keys = Object.keys(map).sort((a, b) => (a === mine ? -1 : b === mine ? 1 : 0) || map[a].grade - map[b].grade || map[a].ban - map[b].ban);
+  document.getElementById(idPrefix + 'ClassPanel').innerHTML = `<div class="class-tile ${dashClassFilter === '전체' ? 'active' : ''}" onclick="setClassFilter('${idPrefix}','전체')"><b>전체</b>보기</div>` +
+    keys.map(k => {
+      const m = map[k];
+      return `<div class="class-tile ${m.miss ? 'warn' : 'ok'} ${k === mine ? 'mine' : ''} ${dashClassFilter === k ? 'active' : ''}" onclick="setClassFilter('${idPrefix}','${k}')">
+        ${k === mine ? '<div style="font-size:11px;color:var(--navy);font-weight:700;">★ 우리 반</div>' : ''}<b>${m.grade}-${m.ban}</b>${m.miss ? `미입력 ${m.miss}명` : '모두 입력'} <span class="muted">(${m.total})</span></div>`;
+    }).join('');
+}
+function renderPlaceChips(idPrefix) {
+  const el = document.getElementById(idPrefix + 'PlaceChips');
+  const opts = ['전체', ...PLACES, '미지정'];
+  el.innerHTML = '<span class="muted" style="align-self:center;">귀교 장소</span>' + opts.map(p => `
+    <button class="chip ${dashPlaceFilter === p ? 'active' : ''}" onclick="setPlaceFilter('${idPrefix}','${p}')">${p}</button>`).join('');
+}
+function setClassFilter(idPrefix, k) { dashClassFilter = (dashClassFilter === k ? '전체' : k); renderDashAll(idPrefix); }
+function setPlaceFilter(idPrefix, p) { dashPlaceFilter = p; renderDashAll(idPrefix); }
 function renderDashAll(idPrefix) {
   renderDashStats(idPrefix);
+  renderClassPanel(idPrefix);
+  renderPlaceChips(idPrefix);
   renderChips(idPrefix);
   renderDashTable(idPrefix);
 }
@@ -1251,21 +1337,26 @@ function renderDashTable(idPrefix) {
   if (dashGradeFilter !== '전체') list = list.filter(s => String(s.grade) === String(dashGradeFilter));
   if (q) list = list.filter(s => s.name.includes(q) || s.loginId.includes(q) || String(s.number).includes(q));
   if (dashStatusFilter !== '전체') list = list.filter(s => effectiveState(s, status) === dashStatusFilter);
-  list.sort((a,b) => a.grade - b.grade || a.ban - b.ban || a.number - b.number);
+  if (dashClassFilter !== '전체') list = list.filter(s => classKey(s) === dashClassFilter);
+  if (dashPlaceFilter !== '전체') list = list.filter(s => dashPlaceFilter === '미지정' ? !s.place : s.place === dashPlaceFilter);
+  const mine = myHomeroom();
+  list.sort((a,b) => ((classKey(b) === mine) - (classKey(a) === mine)) || a.grade - b.grade || a.ban - b.ban || a.number - b.number);
 
   const body = document.getElementById(idPrefix + 'TableBody');
   body.innerHTML = list.map(s => {
     const st = status[s.id] || {};
     const exemption = activeExemption(s, viewDateKey);
     const state = exemption ? '제외' : (st.state || '미도착');
+    const late = lateLevel(state);
     return `
-      <tr>
+      <tr class="${late ? 'late' + late : ''}">
         <td>${s.grade}</td>
         <td>${s.ban}</td>
         <td>${s.number}</td>
         <td>${escapeHtml(s.name)}</td>
+        <td>${escapeHtml(s.place || '-')}</td>
         <td>${s.phone ? `<a href="tel:${escapeHtml(s.phone)}" style="color:var(--accent); font-weight:600; text-decoration:none;">📞 ${escapeHtml(s.phone)}</a>` : '<span class="muted">미등록</span>'}</td>
-        <td><span class="badge s-${state}">${state}</span></td>
+        <td><span class="badge s-${state}">${state}${late === 2 ? ' ⚠' : ''}</span></td>
         <td>${st.reportedAt || '-'}</td>
         <td>${escapeHtml(st.reason || '-')}</td>
         <td><input value="${escapeHtml(st.note || '')}" placeholder="특이사항 입력" onchange="setNote('${s.id}', this.value, '${idPrefix}')" style="min-width:140px;"></td>
@@ -1281,7 +1372,7 @@ function renderDashTable(idPrefix) {
         </td>
       </tr>
     `;
-  }).join('') || `<tr><td colspan="11" class="muted">해당 조건의 학생이 없습니다.</td></tr>`;
+  }).join('') || `<tr><td colspan="12" class="muted">해당 조건의 학생이 없습니다.</td></tr>`;
 }
 function setNote(studentId, note, idPrefix) {
   setStudentStatus(viewDateKey, studentId, { note });
@@ -1294,11 +1385,11 @@ function overrideStatus(studentId, value, idPrefix) {
 function exportCsv(idPrefix) {
   const students = loadJson(LS.students, []);
   const status = loadStatus(viewDateKey);
-  const rows = [['학년','반','번호','이름','연락처','상태','제출시각','사유','특이사항']];
+  const rows = [['학년','반','번호','이름','귀교장소','연락처','상태','제출시각','사유','특이사항']];
   students.slice().sort((a,b) => a.grade - b.grade || a.ban - b.ban || a.number - b.number).forEach(s => {
     const st = status[s.id] || {};
     const state = effectiveState(s, status);
-    rows.push([s.grade, s.ban, s.number, s.name, s.phone || '', state, st.reportedAt || '', st.reason || '', st.note || '']);
+    rows.push([s.grade, s.ban, s.number, s.name, s.place || '', s.phone || '', state, st.reportedAt || '', st.reason || '', st.note || '']);
   });
   const csv = '﻿' + rows.map(r => r.map(v => `"${String(v).replace(/"/g,'""')}"`).join(',')).join('\r\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -1598,6 +1689,16 @@ function renderAdminStudents() {
         <div><label>&nbsp;</label><button onclick="addStudentAccount()">추가</button></div>
       </div>
       <div class="error-msg" id="addStError"></div>
+      <p class="muted" style="margin-top:14px;">귀교 장소 일괄 지정 (학급 전체 또는 번호 범위)</p>
+      <div class="row" style="align-items:flex-end;">
+        <div class="field" style="flex:1; margin-bottom:0;"><label>학년</label><input id="bulkGrade" type="number" min="1" max="3"></div>
+        <div class="field" style="flex:1; margin-bottom:0;"><label>반</label><input id="bulkBan" type="number" min="1"></div>
+        <div class="field" style="flex:1; margin-bottom:0;"><label>번호부터</label><input id="bulkFrom" type="number" min="1" placeholder="전체"></div>
+        <div class="field" style="flex:1; margin-bottom:0;"><label>번호까지</label><input id="bulkTo" type="number" min="1" placeholder="전체"></div>
+        <div class="field" style="flex:2; margin-bottom:0;"><label>장소</label><select id="bulkPlace"><option value="">미지정</option>${PLACES.map(p => `<option>${p}</option>`).join('')}</select></div>
+        <div><button onclick="bulkSetPlace()">적용</button></div>
+      </div>
+      <div class="error-msg" id="bulkMsg"></div>
       <p class="muted" style="margin-top:14px;">CSV 일괄 업로드 (형식: 학년,반,번호,이름,아이디,비밀번호 — 한 줄에 한 명)</p>
       <div class="row">
         <input type="file" id="csvFile" accept=".csv,text/csv" style="max-width:280px;">
@@ -1609,7 +1710,7 @@ function renderAdminStudents() {
       <h2>학생 계정 목록</h2>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>학년</th><th>반</th><th>번호</th><th>이름</th><th>연락처</th><th>아이디</th><th>비밀번호</th><th>관리</th></tr></thead>
+          <thead><tr><th>학년</th><th>반</th><th>번호</th><th>이름</th><th>귀교장소</th><th>연락처</th><th>아이디</th><th>비밀번호</th><th>관리</th></tr></thead>
           <tbody id="studentAccountBody"></tbody>
         </table>
       </div>
@@ -1625,12 +1726,13 @@ function renderStudentAccountTable() {
       <td><input type="number" value="${s.ban}" onchange="updateStudentField('${s.id}','ban',this.value)" style="width:60px;"></td>
       <td><input type="number" value="${s.number}" onchange="updateStudentField('${s.id}','number',this.value)" style="width:60px;"></td>
       <td><input value="${escapeHtml(s.name)}" onchange="updateStudentField('${s.id}','name',this.value)" style="width:100px;"></td>
+      <td><select onchange="updateStudentField('${s.id}','place',this.value)"><option value="">미지정</option>${PLACES.map(p => `<option ${s.place === p ? 'selected' : ''}>${p}</option>`).join('')}</select></td>
       <td><input value="${escapeHtml(s.phone || '')}" placeholder="010-0000-0000" onchange="updateStudentField('${s.id}','phone',this.value)" style="width:130px;"></td>
       <td><input value="${escapeHtml(s.loginId)}" onchange="updateStudentField('${s.id}','loginId',this.value)" style="width:110px;"></td>
       <td>${pwStateCell(s)}</td>
       <td><button class="secondary small" onclick="resetUserPw('student','${s.id}')">초기화</button> <button class="danger small" onclick="deleteStudentAccount('${s.id}')">삭제</button></td>
     </tr>
-  `).join('') || `<tr><td colspan="8" class="muted">등록된 학생이 없습니다.</td></tr>`;
+  `).join('') || `<tr><td colspan="9" class="muted">등록된 학생이 없습니다.</td></tr>`;
 }
 async function addStudentAccount() {
   const grade = parseInt(document.getElementById('newStGrade').value, 10);
@@ -1661,6 +1763,25 @@ function updateStudentField(id, field, value) {
   s[field] = ['grade','ban','number'].includes(field) ? (parseInt(value,10) || 1) : value.trim();
   saveJson(LS.students, students);
   backupAccounts();
+}
+function bulkSetPlace() {
+  const g = parseInt(document.getElementById('bulkGrade').value, 10);
+  const b = parseInt(document.getElementById('bulkBan').value, 10);
+  const from = parseInt(document.getElementById('bulkFrom').value, 10) || 1;
+  const to = parseInt(document.getElementById('bulkTo').value, 10) || 9999;
+  const place = document.getElementById('bulkPlace').value;
+  const msg = document.getElementById('bulkMsg');
+  msg.style.color = 'var(--red)';
+  if (!g || !b) { msg.textContent = '학년과 반을 입력해주세요.'; return; }
+  const students = loadJson(LS.students, []);
+  const targets = students.filter(s => s.grade === g && s.ban === b && s.number >= from && s.number <= to);
+  if (!targets.length) { msg.textContent = '해당하는 학생이 없습니다.'; return; }
+  targets.forEach(s => { if (place) s.place = place; else delete s.place; });
+  saveJson(LS.students, students);
+  backupAccounts();
+  msg.style.color = 'var(--green)';
+  msg.textContent = `${targets.length}명에게 '${place || '미지정'}'을(를) 적용했습니다.`;
+  renderStudentAccountTable();
 }
 function deleteStudentAccount(id) {
   if (!confirm('이 학생 계정을 삭제하시겠습니까?')) return;
@@ -1756,7 +1877,7 @@ function renderAdminTeachers() {
       <h2>교사 계정 목록</h2>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>이름</th><th>아이디</th><th>비밀번호</th><th>관리</th></tr></thead>
+          <thead><tr><th>이름</th><th>아이디</th><th>담임 반</th><th>비밀번호</th><th>관리</th></tr></thead>
           <tbody id="teacherAccountBody"></tbody>
         </table>
       </div>
@@ -1770,10 +1891,11 @@ function renderTeacherAccountTable() {
     <tr>
       <td><input value="${escapeHtml(t.name)}" onchange="updateTeacherField('${t.id}','name',this.value)" style="width:100px;"></td>
       <td><input value="${escapeHtml(t.loginId)}" onchange="updateTeacherField('${t.id}','loginId',this.value)" style="width:110px;"></td>
+      <td><input value="${escapeHtml(t.homeroom || '')}" placeholder="예: 2-1" onchange="updateTeacherField('${t.id}','homeroom',this.value)" style="width:70px;"></td>
       <td>${pwStateCell(t)}</td>
       <td><button class="secondary small" onclick="resetUserPw('teacher','${t.id}')">초기화</button> <button class="danger small" onclick="deleteTeacherAccount('${t.id}')">삭제</button></td>
     </tr>
-  `).join('') || `<tr><td colspan="4" class="muted">등록된 교사가 없습니다.</td></tr>`;
+  `).join('') || `<tr><td colspan="5" class="muted">등록된 교사가 없습니다.</td></tr>`;
 }
 async function addTeacherAccount() {
   const name = document.getElementById('newTeName').value.trim();
@@ -1856,6 +1978,14 @@ function renderApp() {
 }
 
 document.getElementById('appVersionTag').textContent = APP_VERSION;
+// 19시/20시 경계를 넘으면 화면을 다시 그려 미도착 색상이 바뀌도록 1분마다 갱신
+setInterval(() => {
+  const session = getSession();
+  if (!session || (session.role !== 'teacher' && session.role !== 'admin')) return;
+  const pre = session.role === 'teacher' ? 'teacher' : 'adminDash';
+  const body = document.getElementById(pre + 'TableBody');
+  if (body && body.offsetParent !== null) { renderClassPanel(pre); renderDashTable(pre); }
+}, 60000);
 initAppData();
 </script>
 </body>
