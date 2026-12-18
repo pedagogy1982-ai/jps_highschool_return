@@ -225,7 +225,7 @@
     </div>
     <div class="field checkbox-row">
       <input type="checkbox" id="saveCred">
-      <label style="margin:0;">로그인 정보 저장</label>
+      <label style="margin:0;">아이디 저장</label>
     </div>
     <button style="width:100%;" onclick="doLogin()">로그인</button>
     <div class="error-msg" id="loginError"></div>
@@ -422,7 +422,7 @@
    기기별 localStorage에 그대로 둡니다.)
    ===================================================================== */
 // 앱 버전: 선생님 요청사항 반영 시마다 CHANGELOG.md와 함께 올려주세요.
-const APP_VERSION = 'v1.2.1';
+const APP_VERSION = 'v1.3.0';
 
 const firebaseConfig = {
   apiKey: "AIzaSyCuM7R7IkP-IE7y9t4Nl436rtDsHC9CymE",
@@ -542,6 +542,105 @@ function onAccountsUpdate(key) {
       if (activeTab === 'teachers') renderTeacherAccountTable();
     }
   }
+}
+
+
+/* ===================== 비밀번호 보호 (해시 저장) ===================== */
+async function sha256Hex(str) {
+  if (!(window.crypto && crypto.subtle)) throw new Error('이 브라우저에서는 암호화 기능을 사용할 수 없습니다. (https 주소로 접속해 주세요)');
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
+  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+function randomToken(len, alphabet) {
+  const arr = new Uint32Array(len);
+  crypto.getRandomValues(arr);
+  return Array.from(arr).map(n => alphabet[n % alphabet.length]).join('');
+}
+// 사용자 객체에 비밀번호를 해시로 저장하고 평문 pw는 지웁니다.
+async function setUserPw(user, pw) {
+  user.salt = randomToken(16, 'abcdef0123456789');
+  user.pwHash = await sha256Hex(user.salt + ':' + pw);
+  delete user.pw;
+  delete user.mustChange;
+}
+async function checkUserPw(user, pw) {
+  if (user.pwHash) return (await sha256Hex((user.salt || '') + ':' + pw)) === user.pwHash;
+  return user.pw !== undefined && user.pw === pw; // 아직 암호화하지 않은 계정(이전 방식)
+}
+function isHashed(u) { return !!u.pwHash; }
+function newTempPw() { return randomToken(6, 'abcdefghjkmnpqrstuvwxyz23456789'); }
+function pwStateCell(u) {
+  return isHashed(u) ? `<span class="muted">🔒 암호화됨${u.mustChange ? ' (임시)' : ''}</span>` : `<span style="color:var(--red);">⚠ 미암호화</span>`;
+}
+// 관리자: 임시 비밀번호로 초기화 (화면에 한 번만 표시)
+async function resetUserPw(kind, id) {
+  const key = kind === 'student' ? LS.students : LS.teachers;
+  const list = loadJson(key, []);
+  const u = list.find(x => x.id === id);
+  if (!u) return;
+  if (!confirm(`${u.name} 계정의 비밀번호를 초기화할까요? (학생 1111 / 교사 1234)`)) return;
+  const temp = kind === 'student' ? '1111' : '1234';
+  await setUserPw(u, temp);
+  u.mustChange = true;
+  saveJson(key, list);
+  backupAccounts();
+  alert(`${u.name} 계정의 비밀번호를 ${temp}으로 초기화했습니다.\n본인은 로그인 직후 새 비밀번호를 설정하게 됩니다.`);
+  if (kind === 'student') renderStudentAccountTable(); else renderTeacherAccountTable();
+}
+// 관리자: 저장된 모든 평문 비밀번호를 한 번에 암호화
+async function encryptAllPasswords() {
+  const students = loadJson(LS.students, []), teachers = loadJson(LS.teachers, []), admins = loadJson(LS.admins, []);
+  const targets = [...students, ...teachers, ...admins].filter(u => !isHashed(u) && u.pw !== undefined);
+  if (!targets.length) { alert('이미 모든 계정의 비밀번호가 암호화되어 있습니다.'); return; }
+  if (!confirm(`${targets.length}개 계정의 비밀번호를 암호화합니다.\n암호화 후에는 관리자도 비밀번호를 볼 수 없고, 잊은 경우 [초기화]만 가능합니다. 계속할까요?`)) return;
+  try {
+    for (const u of targets) await setUserPw(u, u.pw);
+  } catch (e) { alert(e.message); return; }
+  saveJson(LS.students, students);
+  saveJson(LS.teachers, teachers);
+  saveJson(LS.admins, admins);
+  backupAccounts();
+  localStorage.removeItem(LS.cred);
+  alert(`${targets.length}개 계정이 암호화되었습니다.`);
+  const tab = document.querySelector('#adminScreen .tabbar .chip.active')?.id?.replace('adminTab-', '');
+  if (tab === 'students') renderAdminStudents();
+  if (tab === 'teachers') renderAdminTeachers();
+}
+function unencryptedCount() {
+  return [...loadJson(LS.students, []), ...loadJson(LS.teachers, []), ...loadJson(LS.admins, [])].filter(u => !isHashed(u)).length;
+}
+function encryptBarHtml() {
+  const n = unencryptedCount();
+  return `<div class="row" style="align-items:center; gap:8px; margin-bottom:12px;">
+    <button class="small" onclick="encryptAllPasswords()">🔒 비밀번호 암호화</button>
+    <span class="muted">${n ? `암호화되지 않은 계정 ${n}개` : '모든 계정이 암호화되어 있습니다.'}</span></div>`;
+}
+// 임시 비밀번호로 로그인한 경우 새 비밀번호 설정을 요구
+function showForcePwChange(role, userId) {
+  const ov = document.createElement('div');
+  ov.id = 'forcePwOverlay';
+  ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;';
+  ov.innerHTML = `<div class="card" style="max-width:340px;width:100%;margin:0;">
+    <h2>새 비밀번호 설정</h2>
+    <p class="muted">임시 비밀번호로 로그인했습니다. 사용할 새 비밀번호를 정해 주세요.</p>
+    <div class="field"><label>새 비밀번호</label><input id="fpw1" type="password"></div>
+    <div class="field"><label>새 비밀번호 확인</label><input id="fpw2" type="password"></div>
+    <button style="width:100%;" id="fpwBtn">저장</button>
+    <div class="error-msg" id="fpwMsg"></div></div>`;
+  document.body.appendChild(ov);
+  document.getElementById('fpwBtn').onclick = async () => {
+    const a = document.getElementById('fpw1').value, b = document.getElementById('fpw2').value;
+    const m = document.getElementById('fpwMsg');
+    if (!a) { m.textContent = '새 비밀번호를 입력해주세요.'; return; }
+    if (a !== b) { m.textContent = '비밀번호가 서로 일치하지 않습니다.'; return; }
+    const key = role === 'student' ? LS.students : LS.teachers;
+    const list = loadJson(key, []);
+    const u = list.find(x => x.id === userId);
+    if (!u) return;
+    await setUserPw(u, a);
+    saveJson(key, list);
+    ov.remove();
+  };
 }
 
 function seedDefaultAdmins() {
@@ -799,16 +898,16 @@ function switchRole(role) {
     document.getElementById('roleTab' + capitalize(r)).classList.toggle('active', r === role);
   });
   const hints = {
-    student: '학생 계정은 담임/관리자가 발급합니다. (예시 계정: 10101 / 0000)',
-    teacher: '교사 계정은 관리자가 발급합니다. (예시 계정: teacher / 0000)',
-    admin: '최초 관리자 기본 계정: admin / admin1234 (로그인 후 반드시 변경하세요)'
+    student: '학생 계정은 담임/관리자가 발급합니다. 비밀번호를 잊었으면 담임 선생님께 말씀드리세요.',
+    teacher: '교사 계정은 관리자가 발급합니다. 비밀번호를 잊었으면 관리자에게 초기화를 요청하세요.',
+    admin: '관리자 전용 로그인입니다.'
   };
   document.getElementById('loginHint').textContent = hints[role];
   document.getElementById('loginError').textContent = '';
 }
 function capitalize(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
 
-function doLogin() {
+async function doLogin() {
   const id = document.getElementById('loginId').value.trim();
   const pw = document.getElementById('loginPw').value;
   const errEl = document.getElementById('loginError');
@@ -819,17 +918,21 @@ function doLogin() {
   else if (loginRole === 'teacher') { list = loadJson(LS.teachers, []); roleKey = 'teacher'; }
   else { list = loadJson(LS.admins, []); roleKey = 'admin'; }
 
-  const found = list.find(u => u.loginId === id && u.pw === pw);
+  let found = null;
+  try {
+    for (const u of list.filter(u => u.loginId === id)) { if (await checkUserPw(u, pw)) { found = u; break; } }
+  } catch (e) { errEl.textContent = e.message; return; }
   if (!found) { errEl.textContent = '아이디 또는 비밀번호가 올바르지 않습니다.'; return; }
 
   if (document.getElementById('saveCred').checked) {
-    saveJson(LS.cred, { role: loginRole, id, pw });
+    saveJson(LS.cred, { role: loginRole, id });
   } else {
     localStorage.removeItem(LS.cred);
   }
 
   setSession({ role: roleKey, userId: found.id });
   renderApp();
+  if (found.mustChange && roleKey !== 'admin') showForcePwChange(roleKey, found.id);
 }
 function logout() { setSession(null); renderApp(); }
 
@@ -838,7 +941,7 @@ function applySavedCred() {
   if (saved) {
     switchRole(saved.role);
     document.getElementById('loginId').value = saved.id;
-    document.getElementById('loginPw').value = saved.pw;
+    if ('pw' in saved) localStorage.removeItem(LS.cred), saveJson(LS.cred, { role: saved.role, id: saved.id });
     document.getElementById('saveCred').checked = true;
   } else {
     switchRole('student');
@@ -997,7 +1100,7 @@ function toggleTeacherPwForm() {
   document.getElementById('teacherPwChangeMsg').textContent = '';
   ['teacherCurPw','teacherNewPw1','teacherNewPw2'].forEach(id => document.getElementById(id).value = '');
 }
-function changeMyPassword() {
+async function changeMyPassword() {
   const session = getSession();
   const msgEl = session.role === 'teacher' ? document.getElementById('teacherPwChangeMsg') : document.getElementById('pwChangeMsg');
   const curPw = document.getElementById(session.role === 'teacher' ? 'teacherCurPw' : 'curPw').value;
@@ -1013,19 +1116,14 @@ function changeMyPassword() {
 
   const user = list.find(u => u.id === session.userId);
   if (!user) { msgEl.textContent = '계정 정보를 찾을 수 없습니다.'; return; }
-  if (curPw !== user.pw) { msgEl.textContent = '현재 비밀번호가 올바르지 않습니다.'; return; }
+  if (!(await checkUserPw(user, curPw))) { msgEl.textContent = '현재 비밀번호가 올바르지 않습니다.'; return; }
   if (!newPw1) { msgEl.textContent = '새 비밀번호를 입력해주세요.'; return; }
   if (newPw1 !== newPw2) { msgEl.textContent = '새 비밀번호가 서로 일치하지 않습니다.'; return; }
   if (newPw1 === curPw) { msgEl.textContent = '현재 비밀번호와 다른 비밀번호를 입력해주세요.'; return; }
 
-  user.pw = newPw1;
+  await setUserPw(user, newPw1);
   if (session.role === 'student') saveJson(LS.students, list);
   else saveJson(LS.teachers, list);
-
-  const saved = loadJson(LS.cred, null);
-  if (saved && saved.role === roleKey && saved.id === user.loginId) {
-    saveJson(LS.cred, { ...saved, pw: newPw1 });
-  }
 
   msgEl.style.color = 'var(--green)';
   msgEl.textContent = '비밀번호가 변경되었습니다.';
@@ -1038,7 +1136,7 @@ function toggleAdminPwForm() {
   document.getElementById('adminPwChangeMsg').textContent = '';
   ['adminCurPw','adminNewPw1','adminNewPw2'].forEach(id => document.getElementById(id).value = '');
 }
-function changeAdminPassword() {
+async function changeAdminPassword() {
   const session = getSession();
   const msgEl = document.getElementById('adminPwChangeMsg');
   const curPw = document.getElementById('adminCurPw').value;
@@ -1051,18 +1149,13 @@ function changeAdminPassword() {
   const admins = loadJson(LS.admins, []);
   const admin = admins.find(a => a.id === session.userId);
   if (!admin) { msgEl.textContent = '관리자 계정을 찾을 수 없습니다.'; return; }
-  if (curPw !== admin.pw) { msgEl.textContent = '현재 비밀번호가 올바르지 않습니다.'; return; }
+  if (!(await checkUserPw(admin, curPw))) { msgEl.textContent = '현재 비밀번호가 올바르지 않습니다.'; return; }
   if (!newPw1) { msgEl.textContent = '새 비밀번호를 입력해주세요.'; return; }
   if (newPw1 !== newPw2) { msgEl.textContent = '새 비밀번호가 서로 일치하지 않습니다.'; return; }
   if (newPw1 === curPw) { msgEl.textContent = '현재 비밀번호와 다른 비밀번호를 입력해주세요.'; return; }
 
-  admin.pw = newPw1;
+  await setUserPw(admin, newPw1);
   saveJson(LS.admins, admins);
-
-  const saved = loadJson(LS.cred, null);
-  if (saved && saved.role === 'admin' && saved.id === admin.loginId) {
-    saveJson(LS.cred, { ...saved, pw: newPw1 });
-  }
 
   msgEl.style.color = 'var(--green)';
   msgEl.textContent = '비밀번호가 변경되었습니다.';
@@ -1488,6 +1581,7 @@ function renderAdminStudents() {
   const wrap = document.getElementById('adminStudentsWrap');
   wrap.innerHTML = `
     <div class="card">
+      ${encryptBarHtml()}
       <h2>학생 계정 추가</h2>
       <div class="row" style="align-items:center; gap:8px; margin-bottom:12px;">
         <button class="secondary small" onclick="backupAccounts()">💾 계정 백업 저장</button>
@@ -1533,12 +1627,12 @@ function renderStudentAccountTable() {
       <td><input value="${escapeHtml(s.name)}" onchange="updateStudentField('${s.id}','name',this.value)" style="width:100px;"></td>
       <td><input value="${escapeHtml(s.phone || '')}" placeholder="010-0000-0000" onchange="updateStudentField('${s.id}','phone',this.value)" style="width:130px;"></td>
       <td><input value="${escapeHtml(s.loginId)}" onchange="updateStudentField('${s.id}','loginId',this.value)" style="width:110px;"></td>
-      <td><input value="${escapeHtml(s.pw)}" onchange="updateStudentField('${s.id}','pw',this.value)" style="width:100px;"></td>
-      <td><button class="danger small" onclick="deleteStudentAccount('${s.id}')">삭제</button></td>
+      <td>${pwStateCell(s)}</td>
+      <td><button class="secondary small" onclick="resetUserPw('student','${s.id}')">초기화</button> <button class="danger small" onclick="deleteStudentAccount('${s.id}')">삭제</button></td>
     </tr>
   `).join('') || `<tr><td colspan="8" class="muted">등록된 학생이 없습니다.</td></tr>`;
 }
-function addStudentAccount() {
+async function addStudentAccount() {
   const grade = parseInt(document.getElementById('newStGrade').value, 10);
   const ban = parseInt(document.getElementById('newStBan').value, 10);
   const number = parseInt(document.getElementById('newStNumber').value, 10);
@@ -1552,7 +1646,9 @@ function addStudentAccount() {
   const students = loadJson(LS.students, []);
   if (students.some(s => s.loginId === loginId)) { errEl.textContent = '이미 사용 중인 아이디입니다.'; return; }
   errEl.textContent = '';
-  students.push({ id: 'st_' + Date.now(), grade, ban, number, name, loginId, pw });
+  const ns = { id: 'st_' + Date.now(), grade, ban, number, name, loginId };
+  try { await setUserPw(ns, pw); } catch (e) { errEl.textContent = e.message; return; }
+  students.push(ns);
   saveJson(LS.students, students);
   backupAccounts();
   ['newStGrade','newStBan','newStNumber','newStName','newStLoginId','newStPw'].forEach(id => document.getElementById(id).value = '');
@@ -1578,19 +1674,21 @@ function uploadCsv() {
   errEl.textContent = '';
   if (!fileInput.files.length) { errEl.textContent = '파일을 선택해주세요.'; return; }
   const reader = new FileReader();
-  reader.onload = e => {
+  reader.onload = async e => {
     const text = e.target.result;
     const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     const students = loadJson(LS.students, []);
     let added = 0, skipped = 0;
-    lines.forEach(line => {
+    for (const line of lines) {
       const [grade, ban, number, name, loginId, pw] = line.split(',').map(v => v?.trim());
-      if (!grade || !ban || !number || !name || !loginId || !pw) { skipped++; return; }
-      if (isNaN(parseInt(grade,10)) || isNaN(parseInt(ban,10)) || isNaN(parseInt(number,10))) { return; } // 헤더 행은 건너뛰고 집계하지 않음
-      if (students.some(s => s.loginId === loginId)) { skipped++; return; }
-      students.push({ id: 'st_' + Date.now() + '_' + added, grade: parseInt(grade,10), ban: parseInt(ban,10), number: parseInt(number,10), name, loginId, pw });
+      if (!grade || !ban || !number || !name || !loginId || !pw) { skipped++; continue; }
+      if (isNaN(parseInt(grade,10)) || isNaN(parseInt(ban,10)) || isNaN(parseInt(number,10))) { continue; } // 헤더 행은 건너뛰고 집계하지 않음
+      if (students.some(s => s.loginId === loginId)) { skipped++; continue; }
+      const ns = { id: 'st_' + Date.now() + '_' + added, grade: parseInt(grade,10), ban: parseInt(ban,10), number: parseInt(number,10), name, loginId };
+      await setUserPw(ns, pw);
+      students.push(ns);
       added++;
-    });
+    }
     saveJson(LS.students, students);
     backupAccounts();
     errEl.style.color = 'var(--green)';
@@ -1605,19 +1703,21 @@ function uploadTeacherCsv() {
   errEl.textContent = '';
   if (!fileInput.files.length) { errEl.textContent = '파일을 선택해주세요.'; return; }
   const reader = new FileReader();
-  reader.onload = e => {
+  reader.onload = async e => {
     const text = e.target.result;
     const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     const teachers = loadJson(LS.teachers, []);
     let added = 0, skipped = 0;
-    lines.forEach(line => {
+    for (const line of lines) {
       const [name, loginId, pw] = line.split(',').map(v => v?.trim());
-      if (!name || !loginId || !pw) { skipped++; return; }
-      if (name === '이름' && loginId === '아이디') { return; } // 헤더 행은 건너뛰고 집계하지 않음
-      if (teachers.some(t => t.loginId === loginId)) { skipped++; return; }
-      teachers.push({ id: 'te_' + Date.now() + '_' + added, name, loginId, pw });
+      if (!name || !loginId || !pw) { skipped++; continue; }
+      if (name === '이름' && loginId === '아이디') { continue; } // 헤더 행은 건너뛰고 집계하지 않음
+      if (teachers.some(t => t.loginId === loginId)) { skipped++; continue; }
+      const nt = { id: 'te_' + Date.now() + '_' + added, name, loginId };
+      await setUserPw(nt, pw);
+      teachers.push(nt);
       added++;
-    });
+    }
     saveJson(LS.teachers, teachers);
     backupAccounts();
     errEl.style.color = 'var(--green)';
@@ -1631,6 +1731,7 @@ function renderAdminTeachers() {
   const wrap = document.getElementById('adminTeachersWrap');
   wrap.innerHTML = `
     <div class="card">
+      ${encryptBarHtml()}
       <h2>교사 계정 추가</h2>
       <div class="row" style="align-items:center; gap:8px; margin-bottom:12px;">
         <button class="secondary small" onclick="backupAccounts()">💾 계정 백업 저장</button>
@@ -1669,12 +1770,12 @@ function renderTeacherAccountTable() {
     <tr>
       <td><input value="${escapeHtml(t.name)}" onchange="updateTeacherField('${t.id}','name',this.value)" style="width:100px;"></td>
       <td><input value="${escapeHtml(t.loginId)}" onchange="updateTeacherField('${t.id}','loginId',this.value)" style="width:110px;"></td>
-      <td><input value="${escapeHtml(t.pw)}" onchange="updateTeacherField('${t.id}','pw',this.value)" style="width:100px;"></td>
-      <td><button class="danger small" onclick="deleteTeacherAccount('${t.id}')">삭제</button></td>
+      <td>${pwStateCell(t)}</td>
+      <td><button class="secondary small" onclick="resetUserPw('teacher','${t.id}')">초기화</button> <button class="danger small" onclick="deleteTeacherAccount('${t.id}')">삭제</button></td>
     </tr>
   `).join('') || `<tr><td colspan="4" class="muted">등록된 교사가 없습니다.</td></tr>`;
 }
-function addTeacherAccount() {
+async function addTeacherAccount() {
   const name = document.getElementById('newTeName').value.trim();
   const loginId = document.getElementById('newTeLoginId').value.trim();
   const pw = document.getElementById('newTePw').value.trim();
@@ -1683,7 +1784,9 @@ function addTeacherAccount() {
   const teachers = loadJson(LS.teachers, []);
   if (teachers.some(t => t.loginId === loginId)) { errEl.textContent = '이미 사용 중인 아이디입니다.'; return; }
   errEl.textContent = '';
-  teachers.push({ id: 'te_' + Date.now(), name, loginId, pw });
+  const nt = { id: 'te_' + Date.now(), name, loginId };
+  try { await setUserPw(nt, pw); } catch (e) { errEl.textContent = e.message; return; }
+  teachers.push(nt);
   saveJson(LS.teachers, teachers);
   backupAccounts();
   ['newTeName','newTeLoginId','newTePw'].forEach(id => document.getElementById(id).value = '');
