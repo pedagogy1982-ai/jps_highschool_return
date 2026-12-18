@@ -439,7 +439,7 @@
    기기별 localStorage에 그대로 둡니다.)
    ===================================================================== */
 // 앱 버전: 선생님 요청사항 반영 시마다 CHANGELOG.md와 함께 올려주세요.
-const APP_VERSION = 'v1.6.0';
+const APP_VERSION = 'v1.7.0';
 
 const firebaseConfig = {
   apiKey: "AIzaSyCuM7R7IkP-IE7y9t4Nl436rtDsHC9CymE",
@@ -1219,7 +1219,10 @@ function dashboardHtml(idPrefix) {
           <input type="date" id="${idPrefix}DateInput" value="${viewDateKey}" style="width:auto;">
           <button class="secondary small" onclick="loadDashDate('${idPrefix}')">🔄 불러오기</button>
         </div>
-        <button class="secondary small" onclick="exportCsv('${idPrefix}')">⬇ 엑셀(CSV) 내보내기</button>
+        <div class="row">
+          <button class="small" onclick="copyDormReport('${idPrefix}')">📋 사감 선생님께 보낼 현황 복사</button>
+          <button class="secondary small" onclick="exportCsv('${idPrefix}')">⬇ 엑셀(CSV) 내보내기</button>
+        </div>
       </div>
       <div class="stats" id="${idPrefix}Stats"></div>
       <label>🏫 학급별 미입력 현황 <span class="muted" style="font-weight:400;">(눌러서 해당 반만 보기)</span></label>
@@ -1261,6 +1264,46 @@ function lunchStateOf(student, planKey) {
   if (isExempt(student, planKey)) return 'X';
   const p = loadPlan(planKey)[student.id] || {};
   return p.lunch === 'Y' ? 'Y' : (p.lunch === 'N' ? 'N' : '');
+}
+// 사감 선생님께 보낼 귀교 현황 문구를 만들어 클립보드에 복사합니다.
+function buildDormReport() {
+  const students = loadJson(LS.students, []).slice().sort((a,b) => a.grade - b.grade || a.ban - b.ban || a.number - b.number);
+  const status = loadStatus(viewDateKey);
+  const [y, m, d] = viewDateKey.split('-').map(Number);
+  const dayName = ['일','월','화','수','목','금','토'][new Date(y, m - 1, d).getDay()];
+  const groups = { '귀교': [], '지각': [], '미귀교': [], '미도착': [], '제외': [] };
+  students.forEach(s => groups[effectiveState(s, status)].push(s));
+  const byClass = list => {
+    const map = {};
+    list.forEach(s => (map[classKey(s)] = map[classKey(s)] || []).push(s));
+    return Object.keys(map).map(k => { const [g, b] = k.split('-'); return `${g}학년 ${b}반 (${map[k].length}명): ${map[k].map(s => s.name).join(', ')}`; });
+  };
+  const lines = [`[${viewDateKey}(${dayName}) 귀교 현황] ${nowTimeStr()} 기준`, ''];
+  const places = [...new Set(groups['귀교'].map(s => s.place || ''))].sort();
+  lines.push(`■ 기숙사 입실(귀교 완료) ${groups['귀교'].length}명`);
+  if (places.length > 1 || (places.length === 1 && places[0])) {
+    places.forEach(pl => {
+      const sub = groups['귀교'].filter(s => (s.place || '') === pl);
+      lines.push(`  <${pl || '장소 미지정'}> ${sub.length}명`, ...byClass(sub).map(l => '  ' + l));
+    });
+  } else lines.push(...byClass(groups['귀교']));
+  if (groups['지각'].length) {
+    lines.push('', `■ 지각 ${groups['지각'].length}명`);
+    groups['지각'].forEach(s => { const st = status[s.id] || {}; lines.push(`${s.grade}학년 ${s.ban}반 ${s.name}` + (st.eta ? ` (예상 도착 ${st.eta})` : '') + (st.reason ? ` - ${st.reason}` : '')); });
+  }
+  if (groups['미귀교'].length) {
+    lines.push('', `■ 미귀교 ${groups['미귀교'].length}명`);
+    groups['미귀교'].forEach(s => { const st = status[s.id] || {}; lines.push(`${s.grade}학년 ${s.ban}반 ${s.name}` + (st.reason ? ` - ${st.reason}` : '')); });
+  }
+  if (groups['미도착'].length) lines.push('', `■ 아직 미입력(미도착) ${groups['미도착'].length}명`, ...byClass(groups['미도착']));
+  if (groups['제외'].length) lines.push('', `■ 작성 제외 ${groups['제외'].length}명`, ...byClass(groups['제외']));
+  return lines.join('\n');
+}
+function copyDormReport(idPrefix) {
+  const text = buildDormReport();
+  const done = () => alert('복사되었습니다. 메신저에 붙여넣기(Ctrl+V) 하세요.');
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => prompt('아래 내용을 복사하세요.', text));
+  else prompt('아래 내용을 복사하세요.', text);
 }
 function toggleLunchMissing(idPrefix) { dashLunchMissing = !dashLunchMissing; renderDashAll(idPrefix); }
 let dashClassFilter = '전체';
