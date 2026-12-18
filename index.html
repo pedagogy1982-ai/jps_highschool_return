@@ -437,7 +437,7 @@
    기기별 localStorage에 그대로 둡니다.)
    ===================================================================== */
 // 앱 버전: 선생님 요청사항 반영 시마다 CHANGELOG.md와 함께 올려주세요.
-const APP_VERSION = 'v1.4.0';
+const APP_VERSION = 'v1.4.1';
 
 const firebaseConfig = {
   apiKey: "AIzaSyCuM7R7IkP-IE7y9t4Nl436rtDsHC9CymE",
@@ -1885,13 +1885,17 @@ function renderAdminTeachers() {
   `;
   renderTeacherAccountTable();
 }
+function homeroomOptions(cur) {
+  const keys = [...new Set(loadJson(LS.students, []).map(s => s.grade + '-' + s.ban))].sort((a,b) => { const [g1,b1]=a.split('-').map(Number), [g2,b2]=b.split('-').map(Number); return g1-g2 || b1-b2; });
+  return keys.map(k => `<option value="${k}" ${k === cur ? 'selected' : ''}>${k.replace('-', '학년 ')}반</option>`).join('');
+}
 function renderTeacherAccountTable() {
   const teachers = loadJson(LS.teachers, []);
   document.getElementById('teacherAccountBody').innerHTML = teachers.map(t => `
     <tr>
       <td><input value="${escapeHtml(t.name)}" onchange="updateTeacherField('${t.id}','name',this.value)" style="width:100px;"></td>
       <td><input value="${escapeHtml(t.loginId)}" onchange="updateTeacherField('${t.id}','loginId',this.value)" style="width:110px;"></td>
-      <td><input value="${escapeHtml(t.homeroom || '')}" placeholder="예: 2-1" onchange="updateTeacherField('${t.id}','homeroom',this.value)" style="width:70px;"></td>
+      <td><select onchange="updateTeacherField('${t.id}','homeroom',this.value)"><option value="">담임 아님</option>${homeroomOptions(t.homeroom)}</select></td>
       <td>${pwStateCell(t)}</td>
       <td><button class="secondary small" onclick="resetUserPw('teacher','${t.id}')">초기화</button> <button class="danger small" onclick="deleteTeacherAccount('${t.id}')">삭제</button></td>
     </tr>
@@ -1959,16 +1963,16 @@ function renderApp() {
   header.classList.remove('hidden');
 
   if (session.role === 'student') {
-    document.getElementById('headerTitle').textContent = '🏫 지평선고등학교 귀교 확인 — 학생';
+    document.getElementById('headerTitle').innerHTML = `🏫 지평선고등학교<span style="font-size:11px; font-weight:400; opacity:.8;"> ${APP_VERSION}</span> 귀교 확인 — 학생`;
     studentScreen.classList.remove('hidden');
     renderStudentScreen(session.userId);
   } else if (session.role === 'teacher') {
-    document.getElementById('headerTitle').textContent = '🏫 지평선고등학교 귀교 확인 — 교사';
+    document.getElementById('headerTitle').innerHTML = `🏫 지평선고등학교<span style="font-size:11px; font-weight:400; opacity:.8;"> ${APP_VERSION}</span> 귀교 확인 — 교사`;
     teacherScreen.classList.remove('hidden');
     document.getElementById('teacherDashboard').innerHTML = dashboardHtml('teacher');
     renderDashAll('teacher');
   } else if (session.role === 'admin') {
-    document.getElementById('headerTitle').textContent = '⚙ 관리자 — 지평선고등학교';
+    document.getElementById('headerTitle').innerHTML = `⚙ 관리자 — 지평선고등학교<span style="font-size:11px; font-weight:400; opacity:.8;"> ${APP_VERSION}</span>`;
     adminScreen.classList.remove('hidden');
     tabbar.classList.add('hidden');
     document.getElementById('adminDashWrap').innerHTML = dashboardHtml('adminDash');
