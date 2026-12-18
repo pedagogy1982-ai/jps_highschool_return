@@ -379,7 +379,8 @@
     <button class="chip active" id="adminTab-dash" onclick="switchAdminTab('dash')" style="margin-right:8px;">📊 귀교 현황</button>
     <button class="chip" id="adminTab-plan" onclick="switchAdminTab('plan')" style="margin-right:8px;">📝 식수/귀교 계획</button>
     <button class="chip" id="adminTab-students" onclick="switchAdminTab('students')" style="margin-right:8px;">👥 학생 계정</button>
-    <button class="chip" id="adminTab-teachers" onclick="switchAdminTab('teachers')">🏫 교사 계정</button>
+    <button class="chip" id="adminTab-teachers" onclick="switchAdminTab('teachers')" style="margin-right:8px;">🏫 교사 계정</button>
+    <button class="chip" id="adminTab-admins" onclick="switchAdminTab('admins')">🔑 관리자 계정</button>
   </div>
   <div class="card" style="margin-bottom:12px;">
     <h2>관리자 비밀번호 변경</h2>
@@ -405,6 +406,7 @@
   <div id="adminPlanWrap" class="hidden"></div>
   <div id="adminStudentsWrap" class="hidden"></div>
   <div id="adminTeachersWrap" class="hidden"></div>
+  <div id="adminAdminsWrap" class="hidden"></div>
 </div>
 
 <div class="hidden" id="exemptModal" style="position:fixed; inset:0; background:rgba(15,23,42,0.5); z-index:50; display:flex; align-items:center; justify-content:center; padding:16px;">
@@ -437,7 +439,7 @@
    기기별 localStorage에 그대로 둡니다.)
    ===================================================================== */
 // 앱 버전: 선생님 요청사항 반영 시마다 CHANGELOG.md와 함께 올려주세요.
-const APP_VERSION = 'v1.5.1';
+const APP_VERSION = 'v1.6.0';
 
 const firebaseConfig = {
   apiKey: "AIzaSyCuM7R7IkP-IE7y9t4Nl436rtDsHC9CymE",
@@ -553,6 +555,8 @@ function onAccountsUpdate(key) {
       else if (activeTab === 'plan') renderPlanDashAll('adminPlan');
       else if (activeTab === 'students') renderStudentAccountTable();
     }
+  } else if (key === 'admins') {
+    if (session.role === 'admin' && document.getElementById('adminTab-admins')?.classList.contains('active')) renderAdminAdmins();
   } else if (key === 'teachers') {
     if (session.role === 'admin') {
       const activeTab = document.querySelector('#adminScreen .tabbar .chip.active')?.id?.replace('adminTab-', '');
@@ -591,18 +595,18 @@ function pwStateCell(u) {
 }
 // 관리자: 임시 비밀번호로 초기화 (화면에 한 번만 표시)
 async function resetUserPw(kind, id) {
-  const key = kind === 'student' ? LS.students : LS.teachers;
+  const key = kind === 'student' ? LS.students : (kind === 'admin' ? LS.admins : LS.teachers);
   const list = loadJson(key, []);
   const u = list.find(x => x.id === id);
   if (!u) return;
   if (!confirm(`${u.name} 계정의 비밀번호를 초기화할까요? (학생 1111 / 교사 1234)`)) return;
-  const temp = kind === 'student' ? '1111' : '1234';
+  const temp = kind === 'student' ? '1111' : '1234'; // 교사·관리자는 1234
   await setUserPw(u, temp);
   u.mustChange = true;
   saveJson(key, list);
   backupAccounts();
   alert(`${u.name} 계정의 비밀번호를 ${temp}으로 초기화했습니다.\n본인은 로그인 직후 새 비밀번호를 설정하게 됩니다.`);
-  if (kind === 'student') renderStudentAccountTable(); else renderTeacherAccountTable();
+  if (kind === 'student') renderStudentAccountTable(); else if (kind === 'admin') renderAdminAdmins(); else renderTeacherAccountTable();
 }
 // 관리자: 저장된 모든 평문 비밀번호를 한 번에 암호화
 async function encryptAllPasswords() {
@@ -650,7 +654,7 @@ function showForcePwChange(role, userId) {
     const m = document.getElementById('fpwMsg');
     if (!a) { m.textContent = '새 비밀번호를 입력해주세요.'; return; }
     if (a !== b) { m.textContent = '비밀번호가 서로 일치하지 않습니다.'; return; }
-    const key = role === 'student' ? LS.students : LS.teachers;
+    const key = role === 'student' ? LS.students : (role === 'admin' ? LS.admins : LS.teachers);
     const list = loadJson(key, []);
     const u = list.find(x => x.id === userId);
     if (!u) return;
@@ -949,7 +953,7 @@ async function doLogin() {
 
   setSession({ role: roleKey, userId: found.id });
   renderApp();
-  if (found.mustChange && roleKey !== 'admin') showForcePwChange(roleKey, found.id);
+  if (found.mustChange) showForcePwChange(roleKey, found.id);
 }
 function logout() { setSession(null); renderApp(); }
 
@@ -1739,7 +1743,7 @@ function renderAdminPlan() {
 
 /* ===================== 관리자: 학생/교사 계정 관리 ===================== */
 function switchAdminTab(tab) {
-  ['dash','plan','students','teachers'].forEach(t => {
+  ['dash','plan','students','teachers','admins'].forEach(t => {
     document.getElementById('adminTab-' + t).classList.toggle('active', t === tab);
     document.getElementById('admin' + capitalize(t) + 'Wrap').classList.toggle('hidden', t !== tab);
   });
@@ -1747,6 +1751,7 @@ function switchAdminTab(tab) {
   if (tab === 'plan') renderAdminPlan();
   if (tab === 'students') renderAdminStudents();
   if (tab === 'teachers') renderAdminTeachers();
+  if (tab === 'admins') renderAdminAdmins();
 }
 function renderAdminStudents() {
   const wrap = document.getElementById('adminStudentsWrap');
@@ -1964,6 +1969,60 @@ function renderAdminTeachers() {
     </div>
   `;
   renderTeacherAccountTable();
+}
+function renderAdminAdmins() {
+  const wrap = document.getElementById('adminAdminsWrap');
+  const session = getSession();
+  const admins = loadJson(LS.admins, []);
+  wrap.innerHTML = `
+    <div class="card">
+      <h2>관리자 계정 추가</h2>
+      <p class="muted">관리자 계정은 모두 같은 권한을 가집니다. (교무부장 등 필요한 분을 추가하세요)</p>
+      <div class="row">
+        <div class="field" style="flex:2; margin-bottom:0;"><label>이름/직책</label><input id="newAdName" placeholder="예: 교무부장"></div>
+        <div class="field" style="flex:2; margin-bottom:0;"><label>아이디</label><input id="newAdLoginId"></div>
+        <div class="field" style="flex:2; margin-bottom:0;"><label>처음 비밀번호</label><input id="newAdPw" type="password"></div>
+        <div><label>&nbsp;</label><button onclick="addAdminAccount()">추가</button></div>
+      </div>
+      <div class="error-msg" id="addAdError"></div>
+    </div>
+    <div class="card">
+      <h2>관리자 계정 목록</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>이름/직책</th><th>아이디</th><th>비밀번호</th><th>관리</th></tr></thead>
+        <tbody>${admins.map(a => `<tr>
+          <td>${escapeHtml(a.name || '')}${a.id === session.userId ? ' <span class="muted">(나)</span>' : ''}</td>
+          <td>${escapeHtml(a.loginId)}</td>
+          <td>${pwStateCell(a)}</td>
+          <td><button class="secondary small" onclick="resetUserPw('admin','${a.id}')">초기화</button>
+              ${a.id === session.userId ? '' : `<button class="danger small" onclick="deleteAdminAccount('${a.id}')">삭제</button>`}</td>
+        </tr>`).join('') || '<tr><td colspan="4" class="muted">등록된 관리자가 없습니다.</td></tr>'}</tbody>
+      </table></div>
+    </div>`;
+}
+async function addAdminAccount() {
+  const name = document.getElementById('newAdName').value.trim();
+  const loginId = document.getElementById('newAdLoginId').value.trim();
+  const pw = document.getElementById('newAdPw').value;
+  const errEl = document.getElementById('addAdError');
+  if (!name || !loginId || !pw) { errEl.textContent = '모든 항목을 입력해주세요.'; return; }
+  const admins = loadJson(LS.admins, []);
+  if (admins.some(a => a.loginId === loginId)) { errEl.textContent = '이미 사용 중인 아이디입니다.'; return; }
+  const na = { id: 'a_' + Date.now(), loginId, name };
+  try { await setUserPw(na, pw); } catch (e) { errEl.textContent = e.message; return; }
+  na.mustChange = true; // 처음 로그인할 때 본인이 새 비밀번호를 정하도록
+  admins.push(na);
+  saveJson(LS.admins, admins);
+  renderAdminAdmins();
+}
+function deleteAdminAccount(id) {
+  const session = getSession();
+  const admins = loadJson(LS.admins, []);
+  if (id === session.userId) { alert('본인 계정은 삭제할 수 없습니다.'); return; }
+  if (admins.length <= 1) { alert('관리자 계정이 최소 1개는 있어야 합니다.'); return; }
+  if (!confirm('이 관리자 계정을 삭제하시겠습니까?')) return;
+  saveJson(LS.admins, admins.filter(a => a.id !== id));
+  renderAdminAdmins();
 }
 function homeroomOptions(cur) {
   const keys = [...new Set(loadJson(LS.students, []).map(s => s.grade + '-' + s.ban))].sort((a,b) => { const [g1,b1]=a.split('-').map(Number), [g2,b2]=b.split('-').map(Number); return g1-g2 || b1-b2; });
