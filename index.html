@@ -437,7 +437,7 @@
    기기별 localStorage에 그대로 둡니다.)
    ===================================================================== */
 // 앱 버전: 선생님 요청사항 반영 시마다 CHANGELOG.md와 함께 올려주세요.
-const APP_VERSION = 'v1.4.1';
+const APP_VERSION = 'v1.5.1';
 
 const firebaseConfig = {
   apiKey: "AIzaSyCuM7R7IkP-IE7y9t4Nl436rtDsHC9CymE",
@@ -530,6 +530,8 @@ function ensurePlanListener(fridayKey) {
 function onPlanUpdate(fridayKey) {
   const session = getSession();
   if (!session) return;
+  if (session.role === 'teacher' && fridayKey === lunchPlanKeyFor(viewDateKey) && document.getElementById('teacherTab-dash')?.classList.contains('active')) renderDashAll('teacher');
+  if (session.role === 'admin' && fridayKey === lunchPlanKeyFor(viewDateKey) && document.getElementById('adminTab-dash')?.classList.contains('active')) renderDashAll('adminDash');
   if (session.role === 'student' && fridayKey === currentFridayKey()) renderPlanCard(session.userId);
   else if (session.role === 'teacher' && fridayKey === planFridayKey && document.getElementById('teacherTab-plan')?.classList.contains('active')) renderPlanDashAll('teacherPlan');
   else if (session.role === 'admin' && fridayKey === planFridayKey && document.getElementById('adminTab-plan')?.classList.contains('active')) renderPlanDashAll('adminPlan');
@@ -870,8 +872,8 @@ function setFridayOverride(dateKey) {
   db.collection('meta').doc('fridaySetting').set(setting);
 }
 function resetFridayOverride() { setFridayOverride(null); }
-// 귀가일(금요일) 기준 귀교를 확인하는 다음 등교일(월요일).
-function mondayAfterFriday(fridayKey) { return addDaysToKey(fridayKey, 3); }
+// 귀가일(금요일) 기준 귀교를 확인하는 날(일요일, 귀가일+2일).
+function mondayAfterFriday(fridayKey) { return addDaysToKey(fridayKey, 2); }
 let viewDateKey = todayKey();
 let planFridayKey = currentFridayKey();
 
@@ -1229,7 +1231,7 @@ function dashboardHtml(idPrefix) {
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>학년</th><th>반</th><th>번호</th><th>이름</th><th>장소</th><th>연락처</th><th>상태</th><th>제출시각</th><th>사유/예정시각</th><th>특이사항</th><th>액션</th><th>작성 제외</th></tr>
+            <tr><th>학년</th><th>반</th><th>번호</th><th>이름</th><th>장소</th><th>연락처</th><th>상태</th><th>귀가일 점심</th><th>제출시각</th><th>사유/예정시각</th><th>특이사항</th><th>액션</th><th>작성 제외</th></tr>
           </thead>
           <tbody id="${idPrefix}TableBody"></tbody>
         </table>
@@ -1241,6 +1243,22 @@ function loadDashDate(idPrefix) {
   viewDateKey = document.getElementById(idPrefix + 'DateInput').value || todayKey();
   renderDashAll(idPrefix);
 }
+let dashLunchMissing = false;
+// 보고 있는 날짜 기준, 바로 직전(또는 당일) 귀가일(금요일)의 계획 키. 귀가일을 바꾼 주면 그 날짜를 사용.
+function lunchPlanKeyFor(dateKey) {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dow = new Date(y, m - 1, d).getDay();
+  const natural = addDaysToKey(dateKey, -((dow - 5 + 7) % 7));
+  const ov = currentFridayKey();
+  if (ov !== naturalFridayKey() && ov <= dateKey && ov >= addDaysToKey(dateKey, -6)) return ov;
+  return natural;
+}
+function lunchStateOf(student, planKey) {
+  if (isExempt(student, planKey)) return 'X';
+  const p = loadPlan(planKey)[student.id] || {};
+  return p.lunch === 'Y' ? 'Y' : (p.lunch === 'N' ? 'N' : '');
+}
+function toggleLunchMissing(idPrefix) { dashLunchMissing = !dashLunchMissing; renderDashAll(idPrefix); }
 let dashClassFilter = '전체';
 let dashPlaceFilter = '전체';
 const PLACES = ['벽골제 마을', '교내 기숙사'];
@@ -1281,11 +1299,17 @@ function renderClassPanel(idPrefix) {
         ${k === mine ? '<div style="font-size:11px;color:var(--navy);font-weight:700;">★ 우리 반</div>' : ''}<b>${m.grade}-${m.ban}</b>${m.miss ? `미입력 ${m.miss}명` : '모두 입력'} <span class="muted">(${m.total})</span></div>`;
     }).join('');
 }
+function lunchCellHtml(s, key) {
+  const v = lunchStateOf(s, key);
+  return v === 'Y' ? '먹음' : v === 'N' ? '안 먹음' : v === 'X' ? '<span class="muted">제외</span>' : '<span style="color:var(--red); font-weight:700;">미입력</span>';
+}
 function renderPlaceChips(idPrefix) {
   const el = document.getElementById(idPrefix + 'PlaceChips');
   const opts = ['전체', ...PLACES, '미지정'];
   el.innerHTML = '<span class="muted" style="align-self:center;">귀교 장소</span>' + opts.map(p => `
-    <button class="chip ${dashPlaceFilter === p ? 'active' : ''}" onclick="setPlaceFilter('${idPrefix}','${p}')">${p}</button>`).join('');
+    <button class="chip ${dashPlaceFilter === p ? 'active' : ''}" onclick="setPlaceFilter('${idPrefix}','${p}')">${p}</button>`).join('') +
+    (() => { const lk = lunchPlanKeyFor(viewDateKey); const n = loadJson(LS.students, []).filter(s => lunchStateOf(s, lk) === '').length;
+      return `<span class="muted" style="align-self:center; margin-left:12px;">귀가일(${lk}) 점심</span><button class="chip ${dashLunchMissing ? 'active' : ''}" onclick="toggleLunchMissing('${idPrefix}')">🍚 미입력만 (${n}명)</button>`; })();
 }
 function setClassFilter(idPrefix, k) { dashClassFilter = (dashClassFilter === k ? '전체' : k); renderDashAll(idPrefix); }
 function setPlaceFilter(idPrefix, p) { dashPlaceFilter = p; renderDashAll(idPrefix); }
@@ -1338,10 +1362,12 @@ function renderDashTable(idPrefix) {
   if (q) list = list.filter(s => s.name.includes(q) || s.loginId.includes(q) || String(s.number).includes(q));
   if (dashStatusFilter !== '전체') list = list.filter(s => effectiveState(s, status) === dashStatusFilter);
   if (dashClassFilter !== '전체') list = list.filter(s => classKey(s) === dashClassFilter);
+  if (dashLunchMissing) { const lk = lunchPlanKeyFor(viewDateKey); list = list.filter(s => lunchStateOf(s, lk) === ''); }
   if (dashPlaceFilter !== '전체') list = list.filter(s => dashPlaceFilter === '미지정' ? !s.place : s.place === dashPlaceFilter);
   const mine = myHomeroom();
   list.sort((a,b) => ((classKey(b) === mine) - (classKey(a) === mine)) || a.grade - b.grade || a.ban - b.ban || a.number - b.number);
 
+  const lunchKey = lunchPlanKeyFor(viewDateKey);
   const body = document.getElementById(idPrefix + 'TableBody');
   body.innerHTML = list.map(s => {
     const st = status[s.id] || {};
@@ -1357,6 +1383,7 @@ function renderDashTable(idPrefix) {
         <td>${escapeHtml(s.place || '-')}</td>
         <td>${s.phone ? `<a href="tel:${escapeHtml(s.phone)}" style="color:var(--accent); font-weight:600; text-decoration:none;">📞 ${escapeHtml(s.phone)}</a>` : '<span class="muted">미등록</span>'}</td>
         <td><span class="badge s-${state}">${state}${late === 2 ? ' ⚠' : ''}</span></td>
+        <td>${lunchCellHtml(s, lunchKey)}</td>
         <td>${st.reportedAt || '-'}</td>
         <td>${escapeHtml(st.reason || '-')}</td>
         <td><input value="${escapeHtml(st.note || '')}" placeholder="특이사항 입력" onchange="setNote('${s.id}', this.value, '${idPrefix}')" style="min-width:140px;"></td>
@@ -1372,7 +1399,7 @@ function renderDashTable(idPrefix) {
         </td>
       </tr>
     `;
-  }).join('') || `<tr><td colspan="12" class="muted">해당 조건의 학생이 없습니다.</td></tr>`;
+  }).join('') || `<tr><td colspan="13" class="muted">해당 조건의 학생이 없습니다.</td></tr>`;
 }
 function setNote(studentId, note, idPrefix) {
   setStudentStatus(viewDateKey, studentId, { note });
@@ -1385,11 +1412,11 @@ function overrideStatus(studentId, value, idPrefix) {
 function exportCsv(idPrefix) {
   const students = loadJson(LS.students, []);
   const status = loadStatus(viewDateKey);
-  const rows = [['학년','반','번호','이름','귀교장소','연락처','상태','제출시각','사유','특이사항']];
+  const rows = [['학년','반','번호','이름','귀교장소','연락처','귀가일점심','상태','제출시각','사유','특이사항']];
   students.slice().sort((a,b) => a.grade - b.grade || a.ban - b.ban || a.number - b.number).forEach(s => {
     const st = status[s.id] || {};
     const state = effectiveState(s, status);
-    rows.push([s.grade, s.ban, s.number, s.name, s.place || '', s.phone || '', state, st.reportedAt || '', st.reason || '', st.note || '']);
+    rows.push([s.grade, s.ban, s.number, s.name, s.place || '', s.phone || '', ({Y:'먹음',N:'안 먹음',X:'제외','':'미입력'})[lunchStateOf(s, lunchPlanKeyFor(viewDateKey))], state, st.reportedAt || '', st.reason || '', st.note || '']);
   });
   const csv = '﻿' + rows.map(r => r.map(v => `"${String(v).replace(/"/g,'""')}"`).join(',')).join('\r\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -1464,7 +1491,7 @@ function removeExemption(exemptionId) {
 
 /* ===================== 식수/귀교 계획 대시보드 (교사/관리자 공용) ===================== */
 let planGradeFilter = '전체';
-// 귀가일 계획(willReturn)과 그 다음 등교일 실제 상태를 비교합니다.
+// 귀가일 계획(willReturn)과 귀교일(일요일) 실제 상태를 비교합니다.
 function comparePlanStatus(willReturn, actualState) {
   if (!willReturn) return { label: '계획 미입력', mismatch: false };
   const returned = actualState === '귀교' || actualState === '지각';
@@ -1501,8 +1528,14 @@ function planDashboardHtml(idPrefix) {
         </div>
         <button class="secondary small" onclick="exportPlanCsv('${idPrefix}')">⬇ 엑셀(CSV) 내보내기</button>
       </div>
-      <p class="muted" style="margin-top:-6px; margin-bottom:14px;">귀가일 계획과, 그 다음 등교일(귀가일+3일) 실제 귀교 상태를 비교해 보여줍니다.</p>
+      <p class="muted" style="margin-top:-6px; margin-bottom:14px;">귀가일 계획과, 귀교일(일요일, 귀가일+2일) 실제 귀교 상태를 비교해 보여줍니다.</p>
       <div class="stats" id="${idPrefix}Stats"></div>
+      <div class="row" style="margin-bottom:10px; align-items:center;">
+        <button class="small" onclick="copyPlanMissing()">📋 미입력 명단 복사</button>
+        <span class="muted" id="${idPrefix}CopyMsg"></span>
+      </div>
+      <label>🏫 학급별 계획 미입력 <span class="muted" style="font-weight:400;">(눌러서 해당 반만 보기)</span></label>
+      <div class="class-panel" id="${idPrefix}ClassPanel"></div>
       <div class="search-box-wrap">
         <label>🔍 학생 검색</label>
         <input id="${idPrefix}Search" placeholder="이름·학번·아이디 검색..." oninput="renderPlanTable('${idPrefix}')">
@@ -1511,7 +1544,7 @@ function planDashboardHtml(idPrefix) {
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>학년</th><th>반</th><th>번호</th><th>이름</th><th>점심</th><th>귀교 예정</th><th>실제(월)</th><th>비교</th></tr>
+            <tr><th>학년</th><th>반</th><th>번호</th><th>이름</th><th>점심</th><th>귀교 예정</th><th>실제(일)</th><th>비교</th></tr>
           </thead>
           <tbody id="${idPrefix}TableBody"></tbody>
         </table>
@@ -1546,7 +1579,50 @@ function clearFridayOverride(idPrefix) {
   planFridayKey = currentFridayKey();
   renderPlanDashAll(idPrefix);
 }
+let planMissingOnly = false;
+let planClassFilter = '전체';
+// 점심(귀가일) 또는 귀교 여부 중 하나라도 입력하지 않았으면 미입력
+function planIsMissing(p) { p = p || {}; return !p.lunch || !p.willReturn; }
+function planMissingTag(p) { p = p || {}; return (!p.lunch && !p.willReturn) ? '' : (!p.lunch ? '(점심)' : '(귀교)'); }
+function planMissingList() {
+  const plan = loadPlan(planFridayKey);
+  return loadJson(LS.students, []).filter(s => !isExempt(s, planFridayKey) && planIsMissing(plan[s.id]))
+    .sort((a,b) => a.grade - b.grade || a.ban - b.ban || a.number - b.number);
+}
+function togglePlanMissing(idPrefix) { planMissingOnly = !planMissingOnly; renderPlanDashAll(idPrefix); }
+function setPlanClassFilter(idPrefix, k) { planClassFilter = (planClassFilter === k ? '전체' : k); renderPlanDashAll(idPrefix); }
+function renderPlanClassPanel(idPrefix) {
+  const plan = loadPlan(planFridayKey);
+  const map = {};
+  loadJson(LS.students, []).forEach(s => {
+    if (isExempt(s, planFridayKey)) return;
+    const k = classKey(s);
+    const m = map[k] || (map[k] = { grade: s.grade, ban: s.ban, total: 0, miss: 0 });
+    m.total++;
+    if (planIsMissing(plan[s.id])) m.miss++;
+  });
+  const mine = myHomeroom();
+  const keys = Object.keys(map).sort((a, b) => (a === mine ? -1 : b === mine ? 1 : 0) || map[a].grade - map[b].grade || map[a].ban - map[b].ban);
+  document.getElementById(idPrefix + 'ClassPanel').innerHTML = `<div class="class-tile ${planClassFilter === '전체' ? 'active' : ''}" onclick="setPlanClassFilter('${idPrefix}','전체')"><b>전체</b>보기</div>` +
+    keys.map(k => {
+      const m = map[k];
+      return `<div class="class-tile ${m.miss ? 'warn' : 'ok'} ${k === mine ? 'mine' : ''} ${planClassFilter === k ? 'active' : ''}" onclick="setPlanClassFilter('${idPrefix}','${k}')">
+        ${k === mine ? '<div style="font-size:11px;color:var(--navy);font-weight:700;">★ 우리 반</div>' : ''}<b>${m.grade}-${m.ban}</b>${m.miss ? `미입력 ${m.miss}명` : '모두 입력'} <span class="muted">(${m.total})</span></div>`;
+    }).join('');
+}
+function copyPlanMissing() {
+  const list = planMissingList();
+  const plan = loadPlan(planFridayKey);
+  const byClass = {};
+  list.forEach(s => (byClass[classKey(s)] = byClass[classKey(s)] || []).push(s));
+  const lines = Object.keys(byClass).map(k => { const [g, b] = k.split('-'); return `${g}학년 ${b}반 (${byClass[k].length}명): ${byClass[k].map(s => s.name + planMissingTag(plan[s.id])).join(', ')}`; });
+  const text = `[${planFridayKey}] 귀가일 계획 미입력 학생 ${list.length}명 (괄호가 없으면 점심·귀교 모두 미입력)\n` + (lines.length ? lines.join('\n') : '모두 입력했습니다.');
+  const done = () => { document.querySelectorAll('[id$="CopyMsg"]').forEach(e => { e.textContent = '복사되었습니다.'; }); };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => prompt('아래 내용을 복사하세요.', text));
+  else prompt('아래 내용을 복사하세요.', text);
+}
 function renderPlanDashAll(idPrefix) {
+  renderPlanClassPanel(idPrefix);
   renderFridaySettingInfo(idPrefix);
   renderPlanStats(idPrefix);
   renderPlanChips(idPrefix);
@@ -1562,7 +1638,8 @@ function renderPlanStats(idPrefix) {
     const p = plan[s.id] || {};
     if (p.lunch === 'Y') lunchY++;
     if (p.willReturn === 'Y') returnY++;
-    if (!p.willReturn) { notSubmitted++; return; }
+    if (planIsMissing(p)) notSubmitted++;
+    if (!p.willReturn) return;
     if (comparePlanStatus(p.willReturn, actualStatus[s.id]?.state || null).mismatch) mismatch++;
   });
   document.getElementById(idPrefix + 'Stats').innerHTML = `
@@ -1570,7 +1647,7 @@ function renderPlanStats(idPrefix) {
     <div class="stat"><div class="num" style="color:var(--accent)">${lunchY}</div><div class="label">귀가일 점심 신청</div></div>
     <div class="stat"><div class="num" style="color:var(--green)">${returnY}</div><div class="label">귀교 예정</div></div>
     <div class="stat"><div class="num" style="color:var(--red)">${mismatch}</div><div class="label">계획과 다름</div></div>
-    <div class="stat"><div class="num" style="color:var(--muted)">${notSubmitted}</div><div class="label">계획 미입력</div></div>
+    <div class="stat clickable ${planMissingOnly ? 'active' : ''}" onclick="togglePlanMissing('${idPrefix}')"><div class="num" style="color:var(--red)">${notSubmitted}</div><div class="label">미입력 (점심·귀교 중 하나라도)</div></div>
   `;
 }
 function renderPlanChips(idPrefix) {
@@ -1590,7 +1667,10 @@ function renderPlanTable(idPrefix) {
   let list = students.slice();
   if (planGradeFilter !== '전체') list = list.filter(s => String(s.grade) === String(planGradeFilter));
   if (q) list = list.filter(s => s.name.includes(q) || s.loginId.includes(q) || String(s.number).includes(q));
-  list.sort((a,b) => a.grade - b.grade || a.ban - b.ban || a.number - b.number);
+  if (planClassFilter !== '전체') list = list.filter(s => classKey(s) === planClassFilter);
+  if (planMissingOnly) list = list.filter(s => !isExempt(s, planFridayKey) && planIsMissing(plan[s.id]));
+  const mine = myHomeroom();
+  list.sort((a,b) => ((classKey(b) === mine) - (classKey(a) === mine)) || a.grade - b.grade || a.ban - b.ban || a.number - b.number);
 
   const body = document.getElementById(idPrefix + 'TableBody');
   body.innerHTML = list.map(s => {
