@@ -126,6 +126,9 @@
   .class-tile.ok { background: #dcfce7; border-color: #86efac; }
   .class-tile.mine { box-shadow: 0 0 0 2px var(--navy); }
   .class-tile.active { outline: 3px solid var(--navy); }
+  .class-tile.static { cursor: default; min-width: 128px; }
+  .class-tile .sub { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .confirm-btn { width: 100%; background: var(--green); padding: 16px; font-size: 17px; border-radius: 12px; }
   #doneOverlay { position: fixed; inset: 0; background: rgba(15,23,42,.6); z-index: 9999; display: flex; align-items: center; justify-content: center; padding: 16px; }
   #doneOverlay .box { background: white; border-radius: 18px; padding: 36px 24px; max-width: 360px; width: 100%; text-align: center; }
   #doneOverlay .big { font-size: 72px; line-height: 1; }
@@ -439,7 +442,7 @@
    기기별 localStorage에 그대로 둡니다.)
    ===================================================================== */
 // 앱 버전: 선생님 요청사항 반영 시마다 CHANGELOG.md와 함께 올려주세요.
-const APP_VERSION = 'v1.7.0';
+const APP_VERSION = 'v1.8.0';
 
 const firebaseConfig = {
   apiKey: "AIzaSyCuM7R7IkP-IE7y9t4Nl436rtDsHC9CymE",
@@ -1566,6 +1569,7 @@ function planDashboardHtml(idPrefix) {
       </div>
       <p class="muted" style="margin-top:10px; margin-bottom:0;">평소엔 자동으로 금요일이 귀가일이 됩니다. 휴무일·학교장재량휴업일 등으로 이번 주 귀가일이 금요일이 아니라면 여기서 날짜를 바꿔주세요. 학생 화면과 아래 표에 바로 반영됩니다.</p>
     </div>
+    <div class="card" id="${idPrefix}ConfirmPanel"></div>
     <div class="card">
       <div class="row" style="justify-content: space-between; margin-bottom: 14px;">
         <div class="row">
@@ -1668,7 +1672,94 @@ function copyPlanMissing() {
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => prompt('아래 내용을 복사하세요.', text));
   else prompt('아래 내용을 복사하세요.', text);
 }
+/* ===================== 담임 확인 완료 ===================== */
+// 귀가일 계획 문서(plan/귀가일)의 _confirm 필드에 반별로 { by, at, miss } 를 저장합니다.
+// 학생 입력은 학생 아이디 필드에만 쓰므로 서로 겹치지 않습니다.
+function setClassConfirm(fridayKey, classK, rec) {
+  const obj = loadPlan(fridayKey);
+  const conf = { ...(obj._confirm || {}) };
+  if (rec) conf[classK] = rec; else delete conf[classK];
+  cache.plan[fridayKey] = { ...obj, _confirm: conf };
+  const upd = { _confirm: { [classK]: rec ? rec : firebase.firestore.FieldValue.delete() } };
+  db.collection('plan').doc(fridayKey).set(upd, { merge: true });
+}
+function confirmMyClass(idPrefix) {
+  const mine = myHomeroom();
+  if (!mine) { alert('담임 반이 지정되지 않은 계정입니다. 교무부장에게 담임 반 지정을 요청해 주세요.'); return; }
+  const session = getSession();
+  const t = loadJson(LS.teachers, []).find(x => x.id === session.userId);
+  const plan = loadPlan(planFridayKey);
+  const miss = loadJson(LS.students, []).filter(s => classKey(s) === mine && !isExempt(s, planFridayKey) && planIsMissing(plan[s.id])).length;
+  if (miss > 0 && !confirm(`아직 입력하지 않은 학생이 ${miss}명 있습니다.\n그래도 "확인 완료"로 기록할까요?\n(학생에게 입력을 안내한 뒤 확인하시는 것이 좋습니다.)`)) return;
+  const [, mm, dd] = todayKey().split('-');
+  setClassConfirm(planFridayKey, mine, { by: t ? t.name : '', at: `${Number(mm)}/${Number(dd)} ${nowTimeStr()}`, miss });
+  renderPlanDashAll(idPrefix);
+}
+function cancelMyConfirm(idPrefix) {
+  const mine = myHomeroom();
+  if (!mine || !confirm('확인 완료 기록을 취소할까요?')) return;
+  setClassConfirm(planFridayKey, mine, null);
+  renderPlanDashAll(idPrefix);
+}
+function unconfirmedClassList() {
+  const plan = loadPlan(planFridayKey);
+  const conf = plan._confirm || {};
+  const teachers = loadJson(LS.teachers, []);
+  const keys = [...new Set(loadJson(LS.students, []).filter(s => !isExempt(s, planFridayKey)).map(classKey))]
+    .sort((a, b) => { const [g1, b1] = a.split('-').map(Number), [g2, b2] = b.split('-').map(Number); return g1 - g2 || b1 - b2; });
+  return keys.map(k => ({ k, c: conf[k] || null, names: teachers.filter(t => t.homeroom === k).map(t => t.name) }));
+}
+function copyUnconfirmed() {
+  const rows = unconfirmedClassList();
+  const todo = rows.filter(r => !r.c);
+  const text = `[${planFridayKey}] 귀가일 계획 입력 담임 확인 ${rows.length - todo.length}/${rows.length}반 완료\n` +
+    (todo.length ? '미확인: ' + todo.map(r => `${r.k.replace('-', '학년 ')}반${r.names.length ? '(' + r.names.join(', ') + ')' : '(담임 미지정)'}`).join(', ') : '모든 반이 확인을 완료했습니다.');
+  const done = () => alert('복사되었습니다. 메신저에 붙여넣기(Ctrl+V) 하세요.');
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => prompt('아래 내용을 복사하세요.', text));
+  else prompt('아래 내용을 복사하세요.', text);
+}
+function renderConfirmPanel(idPrefix) {
+  const el = document.getElementById(idPrefix + 'ConfirmPanel');
+  const session = getSession();
+  if (!el || !session) return;
+  const plan = loadPlan(planFridayKey);
+  const conf = plan._confirm || {};
+  if (session.role === 'teacher') {
+    const mine = myHomeroom();
+    if (!mine) {
+      el.innerHTML = `<label style="margin:0;">✅ 담임 확인</label><p class="muted" style="margin:6px 0 0;">담임 반이 지정되지 않은 계정입니다. 교무부장에게 담임 반 지정을 요청해 주세요.</p>`;
+      return;
+    }
+    const miss = loadJson(LS.students, []).filter(s => classKey(s) === mine && !isExempt(s, planFridayKey) && planIsMissing(plan[s.id])).length;
+    const c = conf[mine];
+    const label = mine.replace('-', '학년 ') + '반';
+    el.innerHTML = c
+      ? `<label style="margin:0;">✅ ${label} 담임 확인 (귀가일 ${planFridayKey})</label>
+         <p style="margin:8px 0; font-weight:700; color:var(--green);">확인 완료 — ${escapeHtml(c.by || '')} ${escapeHtml(c.at || '')}${c.miss ? ` (당시 미입력 ${c.miss}명)` : ''}</p>
+         <p class="muted" style="margin:0 0 10px;">현재 미입력 ${miss}명</p>
+         <button class="secondary small" onclick="cancelMyConfirm('${idPrefix}')">확인 취소</button>`
+      : `<label style="margin:0;">✅ ${label} 담임 확인 (귀가일 ${planFridayKey})</label>
+         <p style="margin:8px 0; color:${miss ? 'var(--red)' : 'var(--green)'}; font-weight:700;">${miss ? `아직 입력하지 않은 학생 ${miss}명` : '우리 반 학생이 모두 입력했습니다.'}</p>
+         <p class="muted" style="margin:0 0 10px;">아래 표에서 입력하지 않은 학생을 확인하고 입력하도록 안내한 뒤, 금요일까지 확인 완료를 눌러 주세요.</p>
+         <button class="confirm-btn" onclick="confirmMyClass('${idPrefix}')">✅ 우리 반 입력 확인 완료</button>`;
+    return;
+  }
+  // 관리자: 반별 담임 확인 현황
+  const rows = unconfirmedClassList();
+  const doneN = rows.filter(r => r.c).length;
+  el.innerHTML = `
+    <div class="row" style="justify-content: space-between; align-items:center; margin-bottom:10px;">
+      <label style="margin:0;">✅ 담임 확인 현황 (귀가일 ${planFridayKey}) — <b>${doneN}/${rows.length}반 완료</b></label>
+      <button class="small" onclick="copyUnconfirmed()">📋 미확인 담임 명단 복사</button>
+    </div>
+    <div class="class-panel">` + rows.map(r => `
+      <div class="class-tile static ${r.c ? 'ok' : 'warn'}"><b>${r.k}</b>${r.c ? '확인 완료' : '미확인'}
+        <span class="sub">${r.names.length ? escapeHtml(r.names.join(', ')) : '담임 미지정'}</span>
+        ${r.c ? `<span class="sub">${escapeHtml(r.c.at || '')}${r.c.miss ? ` · 미입력 ${r.c.miss}명` : ''}</span>` : ''}
+      </div>`).join('') + `</div>`;
+}
 function renderPlanDashAll(idPrefix) {
+  renderConfirmPanel(idPrefix);
   renderPlanClassPanel(idPrefix);
   renderFridaySettingInfo(idPrefix);
   renderPlanStats(idPrefix);
