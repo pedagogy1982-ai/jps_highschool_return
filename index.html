@@ -442,7 +442,7 @@
    기기별 localStorage에 그대로 둡니다.)
    ===================================================================== */
 // 앱 버전: 선생님 요청사항 반영 시마다 CHANGELOG.md와 함께 올려주세요.
-const APP_VERSION = 'v1.8.0';
+const APP_VERSION = 'v1.8.1';
 
 const firebaseConfig = {
   apiKey: "AIzaSyCuM7R7IkP-IE7y9t4Nl436rtDsHC9CymE",
@@ -830,10 +830,10 @@ function onFridaySettingUpdate() {
   if (!session) return;
   if (session.role === 'student') renderPlanCard(session.userId);
   else if (session.role === 'teacher' && document.getElementById('teacherTab-plan')?.classList.contains('active')) {
-    planFridayKey = currentFridayKey();
+    planFridayKey = planTabFridayKey();
     renderPlanDashAll('teacherPlan');
   } else if (session.role === 'admin' && document.getElementById('adminTab-plan')?.classList.contains('active')) {
-    planFridayKey = currentFridayKey();
+    planFridayKey = planTabFridayKey();
     renderPlanDashAll('adminPlan');
   }
 }
@@ -879,10 +879,21 @@ function setFridayOverride(dateKey) {
   db.collection('meta').doc('fridaySetting').set(setting);
 }
 function resetFridayOverride() { setFridayOverride(null); }
+// 교사/관리자 "식수/귀교 계획" 탭이 기본으로 보여 줄 귀가일.
+// 월~금: 다가오는(또는 오늘) 귀가일. 토·일: 방금 지난 귀가일(일요일 귀교 점검에서 이번 주 입력 현황을 봐야 하므로).
+// 지난 주 귀가일을 직접 바꿔 두었다면(forWeek가 지난 금요일) 그 날짜를 사용합니다.
+function planTabFridayKey() {
+  const day = new Date().getDay();
+  if (day !== 0 && day !== 6) return currentFridayKey();
+  const prevFri = addDaysToKey(naturalFridayKey(), -7);
+  const fs = cache.fridaySetting;
+  if (fs && fs.forWeek === prevFri && fs.date) return fs.date;
+  return prevFri;
+}
 // 귀가일(금요일) 기준 귀교를 확인하는 날(일요일, 귀가일+2일).
 function mondayAfterFriday(fridayKey) { return addDaysToKey(fridayKey, 2); }
 let viewDateKey = todayKey();
-let planFridayKey = currentFridayKey();
+let planFridayKey = planTabFridayKey();
 
 function loadStatus(dateKey) { return loadJson(LS.statusPrefix + dateKey, {}); }
 function saveStatus(dateKey, obj) { saveJson(LS.statusPrefix + dateKey, obj); }
@@ -1615,6 +1626,7 @@ function renderFridaySettingInfo(idPrefix) {
   infoEl.innerHTML = effective === natural
     ? `기본값(금요일) 사용 중 — <b>${effective}</b>`
     : `<span style="color:var(--orange); font-weight:600;">기본값(금요일 ${natural}) 대신 변경됨 — ${effective}</span>`;
+  if (planFridayKey !== effective) infoEl.innerHTML += `<div style="margin-top:4px; color:var(--navy); font-weight:600;">※ 아래 표와 담임 확인은 지난 귀가일 <b>${planFridayKey}</b> 기준입니다 (토·일에는 지난 귀가일을 보여 줍니다).</div>`;
   const inputEl = document.getElementById(idPrefix + 'FridayOverrideInput');
   if (inputEl) inputEl.value = effective;
 }
@@ -1622,12 +1634,12 @@ function saveFridayOverride(idPrefix) {
   const val = document.getElementById(idPrefix + 'FridayOverrideInput').value;
   if (!val) { alert('변경할 날짜를 선택해주세요.'); return; }
   setFridayOverride(val);
-  planFridayKey = currentFridayKey();
+  planFridayKey = planTabFridayKey();
   renderPlanDashAll(idPrefix);
 }
 function clearFridayOverride(idPrefix) {
   resetFridayOverride();
-  planFridayKey = currentFridayKey();
+  planFridayKey = planTabFridayKey();
   renderPlanDashAll(idPrefix);
 }
 let planMissingOnly = false;
@@ -1857,7 +1869,7 @@ function exportPlanCsv(idPrefix) {
   URL.revokeObjectURL(url);
 }
 function renderTeacherPlan() {
-  planFridayKey = currentFridayKey();
+  planFridayKey = planTabFridayKey();
   document.getElementById('teacherPlanWrap').innerHTML = planDashboardHtml('teacherPlan');
   renderPlanDashAll('teacherPlan');
 }
@@ -1870,7 +1882,7 @@ function switchTeacherTab(tab) {
   if (tab === 'plan') renderTeacherPlan();
 }
 function renderAdminPlan() {
-  planFridayKey = currentFridayKey();
+  planFridayKey = planTabFridayKey();
   document.getElementById('adminPlanWrap').innerHTML = planDashboardHtml('adminPlan');
   renderPlanDashAll('adminPlan');
 }
